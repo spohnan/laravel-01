@@ -17,7 +17,7 @@
     "5173": { "label": "Vite" },
     "5432": { "label": "PostgreSQL", "onAutoForward": "silent" }
   },
-  "postCreateCommand": "rustc --version && laravel --version && claude --version",
+  "postCreateCommand": "sudo chown -R vscode:rustlang /usr/local/cargo/registry && rustc --version && laravel --version && claude --version",
   "customizations": {
     "vscode": {
       "extensions": [
