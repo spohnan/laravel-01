@@ -1,0 +1,41 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        RUST_VERSION: ${RUST_VERSION:?set in versions.env}
+        NODE_VERSION: ${NODE_VERSION:?set in versions.env}
+        POSTGRES_VERSION: ${POSTGRES_VERSION:?set in versions.env}
+        LARAVEL_CLI_VERSION: ${LARAVEL_CLI_VERSION:?set in versions.env}
+    volumes:
+      - ../..:/workspaces:cached
+      - cargo-registry:/usr/local/cargo/registry
+      - target:/opt/cargo-target
+      - claude-config:/home/vscode/.claude
+    environment:
+      # Keep build artifacts off the bind mount (much faster on macOS).
+      CARGO_TARGET_DIR: /opt/cargo-target
+      # Keep all Claude Code state (incl. login) in the persisted volume
+      CLAUDE_CONFIG_DIR: /home/vscode/.claude
+    command: sleep infinity
+    # Share the db network namespace so the default .env
+    # (postgres://postgres@127.0.0.1/laravel) works unchanged.
+    network_mode: service:db
+
+  db:
+    image: postgres:${POSTGRES_VERSION:?set in versions.env}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: laravel
+      POSTGRES_HOST_AUTH_METHOD: trust # dev only
+    volumes:
+      - pgdata:/var/lib/postgresql
+
+volumes:
+  pgdata:
+  cargo-registry:
+  target:
+  claude-config:
+    name: claude-code-config # shared across projects: log in once

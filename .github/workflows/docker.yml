@@ -1,0 +1,99 @@
+name: Build scratch image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.v.outputs.RUST_VERSION }}
+      postgres: ${{ steps.v.outputs.POSTGRES_VERSION }}
+      build-args: ${{ steps.v.outputs.build_args }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: versions.env
+          sparse-checkout-cone-mode: false
+      - id: v
+        run: |
+          grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_OUTPUT"
+          {
+            echo 'build_args<<EOF'
+            grep -E '^[A-Z_]+=' versions.env
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: versions
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:${{ needs.versions.outputs.postgres }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: laravel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres@127.0.0.1/laravel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.versions.outputs.rust }}
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  image:
+    needs: [versions, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: ${{ needs.versions.outputs.build-args }}
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

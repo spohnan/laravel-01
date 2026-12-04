@@ -1,0 +1,15 @@
+target/
+node_modules/
+public/build/
+public/hot
+bootstrap/ssr/
+storage/logs/*
+storage/app/*.sqlite
+.env
+.env.*
+!.env.example
+.git/
+.github/
+.devcontainer/
+Dockerfile
+.dockerignore
