@@ -15,9 +15,10 @@ env:
 
 jobs:
   versions:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     outputs:
       rust: ${{ steps.v.outputs.RUST_VERSION }}
+      node: ${{ steps.v.outputs.NODE_VERSION }}
       postgres: ${{ steps.v.outputs.POSTGRES_VERSION }}
       build-args: ${{ steps.v.outputs.build_args }}
     steps:
@@ -36,7 +37,7 @@ jobs:
 
   test:
     needs: versions
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     services:
       postgres:
         image: postgres:${{ needs.versions.outputs.postgres }}
@@ -57,13 +58,16 @@ jobs:
           toolchain: ${{ needs.versions.outputs.rust }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ needs.versions.outputs.node }}
+          cache: npm
+      - run: npm ci
+      - run: make check
 
   image:
     needs: [versions, test]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
@@ -89,7 +93,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/arm64
           build-args: ${{ needs.versions.outputs.build-args }}
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}

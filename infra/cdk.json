@@ -1,0 +1,8 @@
+{
+    "app": "npx tsx bin/app.ts",
+    "context": {
+        "appKeySecret": "laravel-01/app-key",
+        "cpu": 512,
+        "memory": 1024
+    }
+}

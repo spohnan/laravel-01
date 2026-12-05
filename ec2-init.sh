@@ -61,7 +61,7 @@ preflight_host() {
         warn "Grow the EBS root volume (e.g. to 50GB) or expect 'no space left on device' errors."
     fi
     if [ "$mem_gb" -lt "$MIN_MEM_GB" ]; then
-        warn "Only ${mem_gb}GB RAM. cargo builds can be killed (OOM) below ~${MIN_MEM_GB}GB; use t3.medium or larger."
+        warn "Only ${mem_gb}GB RAM. cargo builds can be killed (OOM) below ~${MIN_MEM_GB}GB; use t4g.medium (Graviton) or larger."
     fi
 }
 

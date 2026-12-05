@@ -14,7 +14,8 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        // Tooling config keeps its own conventions (2-space YAML, generated lock files).
+        ignorePatterns: ['**/*.md', 'resources/views/**', '.devcontainer/**', '.github/**', '.vscode/**'],
     },
     plugins: lazyPlugins(() => [
         laravel({

@@ -13,3 +13,4 @@ storage/app/*.sqlite
 .devcontainer/
 Dockerfile
 .dockerignore
+infra/

@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
+# check=skip=InvalidDefaultArgInFrom
 # Versions come from versions.env:
-#   docker build $(grep -E '^[A-Z_]+=' versions.env | sed 's/^/--build-arg /') -t laravel-app .
-#   docker run --rm -p 8000:8000 --env-file .env.production laravel-app
+#   make image   (docker build with --build-arg for each line of versions.env)
+#   make run     (needs .env.production)
 #
 # Static musl binary + mimalloc, shipped FROM scratch.
 # The binary is the entrypoint, so app commands work directly:
