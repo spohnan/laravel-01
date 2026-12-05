@@ -120,7 +120,7 @@ The database has deletion protection and snapshots on delete. To tear everything
 
 ## CI
 
-[.github/workflows/docker.yml](.github/workflows/docker.yml) runs on arm64 runners. It runs `make check` (format, lint, tests against Postgres, TypeScript and frontend lint), then builds the `linux/arm64` image. Pushes to `main` and `v*` tags publish to `ghcr.io/spohnan/laravel-01`; pull requests build without pushing.
+[.github/workflows/docker.yml](.github/workflows/docker.yml) runs on arm64 runners. It runs `make check` (format, lint, tests against Postgres, TypeScript and frontend lint), then builds the `linux/arm64` image and runs it as a smoke test. Nothing is pushed: `make deploy` has CDK build the image and push it to the ECR repository created by `cdk bootstrap`.
 
 ## License
 

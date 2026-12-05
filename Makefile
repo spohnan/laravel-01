@@ -3,25 +3,32 @@
 IMAGE      ?= laravel-app
 BUILD_ARGS := $(shell grep -E '^[A-Z_]+=' versions.env | sed 's/^/--build-arg /')
 
-.PHONY: help setup dev check fmt image run diff deploy
+.PHONY: help install clean setup dev check fmt image run diff deploy
 
 help: ## List targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-7s %s\n", $$1, $$2}'
 
+install: node_modules infra/node_modules ## Install Node deps for the app and infra/
+
+clean: ## Remove all Rust and Node build artifacts and installed deps
+	cargo clean
+	rm -rf node_modules .vite public/build public/hot bootstrap/ssr
+	rm -rf infra/node_modules infra/cdk.out
+
 setup: ## First-time app init (inside the dev container)
 	./ec2-init.sh --stage 3
 
-dev: ## Run server, queue worker and Vite with reload
+dev: node_modules ## Run server, queue worker and Vite with reload
 	npm run dev
 
-check: ## Everything CI checks: fmt, clippy, tests, types, frontend lint
+check: install ## Everything CI checks: fmt, clippy, tests, types, frontend lint
 	cargo fmt --check
 	cargo clippy --all-targets --locked -- -D warnings
 	cargo test --locked
 	npm run types:check
 	npm run check
 
-fmt: ## Auto-fix formatting (Rust + frontend)
+fmt: node_modules ## Auto-fix formatting (Rust + frontend)
 	cargo fmt
 	npm run check:fix
 
@@ -36,6 +43,10 @@ diff: infra/node_modules ## Show what deploy would change in AWS
 
 deploy: infra/node_modules ## Build the image and deploy it to AWS (see README)
 	cd infra && npx cdk deploy
+
+node_modules: package-lock.json
+	npm ci
+	@touch $@
 
 infra/node_modules: infra/package-lock.json
 	npm --prefix infra ci
