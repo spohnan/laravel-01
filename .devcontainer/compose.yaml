@@ -13,6 +13,8 @@ services:
       - cargo-registry:/usr/local/cargo/registry
       - target:/opt/cargo-target
       - claude-config:/home/vscode/.claude
+      # Share host AWS profiles and SSO token cache so `aws sso login` survives rebuilds.
+      - ${HOME}/.aws:/home/vscode/.aws
     environment:
       # Keep build artifacts off the bind mount (much faster on macOS).
       CARGO_TARGET_DIR: /opt/cargo-target

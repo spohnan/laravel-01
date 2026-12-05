@@ -6,7 +6,8 @@
   "shutdownAction": "stopCompose",
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false },
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {},
+    "ghcr.io/devcontainers/features/aws-cli:1": {}
   },
   "remoteEnv": {
     "PATH": "/home/vscode/.laravel/bin:${containerEnv:PATH}"
