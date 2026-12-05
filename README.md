@@ -41,7 +41,7 @@ laravel list         # all app commands
 `make dev` and `npm run dev` do the same as `laravel dev`, and `cargo run -- <command>` works if the `laravel` CLI isn't installed.
 
 ```bash
-make check   # everything CI checks: cargo fmt, clippy, tests, TypeScript, frontend lint
+make check   # everything CI checks: cargo fmt, clippy, tests, TypeScript, frontend lint, cdk-nag
 make fmt     # auto-fix Rust and frontend formatting
 ```
 
@@ -81,6 +81,8 @@ The scheduler service runs `schedule:work` in its own small task.
 A deploy starts the new app task, and with it the migrations, before stopping the old one, so `web` has no downtime and migrations never run concurrently. Keep migrations compatible with the previous release: old and new code share the database while the tasks overlap, and a failed deploy rolls back the code but not the migrations. Once the app service is stable, the scheduler is stopped and then restarted on the new version, so scheduled tasks never run twice. Any task due in that gap of about a minute is skipped.
 
 Scale up by raising `cpu`/`memory` in [infra/cdk.json](infra/cdk.json). To scale out, make `web` autoscale and move migrations to a deploy step.
+
+[cdk-nag](https://github.com/cdklabs/cdk-nag) checks the stack against the AWS Solutions rules whenever it's synthesized, so a finding fails `make check`, `make diff` and `make deploy`. Fix it, or acknowledge it on the construct with the reason it doesn't apply, as [infra/lib/app-stack.ts](infra/lib/app-stack.ts) does for the current exceptions.
 
 Sessions, cache and queue use the database. There's no NAT gateway: tasks sit in public subnets with public IPs but accept traffic only from the load balancer, and the database is in isolated subnets.
 
@@ -152,7 +154,7 @@ A stack other than the one in [infra/cdk.json](infra/cdk.json) leaves `versions.
 
 ## CI
 
-[.github/workflows/docker.yml](.github/workflows/docker.yml) runs on arm64 runners. It runs `make check` (format, lint, tests against Postgres, TypeScript and frontend lint), then builds the `linux/arm64` image and runs it as a smoke test. Nothing is pushed: `make deploy` has CDK build the image and push it to the ECR repository created by `cdk bootstrap`.
+[.github/workflows/docker.yml](.github/workflows/docker.yml) runs on arm64 runners. It runs `make check` (format, lint, tests against Postgres, TypeScript, frontend lint and cdk-nag), then builds the `linux/arm64` image and runs it as a smoke test. Nothing is pushed: `make deploy` has CDK build the image and push it to the ECR repository created by `cdk bootstrap`.
 
 ## License
 

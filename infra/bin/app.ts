@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import * as cdk from 'aws-cdk-lib';
+import { AwsSolutionsChecks } from 'cdk-nag';
 
 import { AppStack } from '../lib/app-stack.ts';
 
@@ -16,6 +17,7 @@ const versions = Object.fromEntries(
 
 const app = new cdk.App();
 const context = (key: string) => app.node.tryGetContext(key);
+cdk.Validations.of(app).addPlugins(new AwsSolutionsChecks(app));
 
 new AppStack(app, context('stackName'), {
     env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION },

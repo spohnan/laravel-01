@@ -8,6 +8,10 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 
+/** Records why a cdk-nag finding doesn't apply, next to the construct it's about. */
+const acknowledge = (scope: Construct, id: string, reason: string) =>
+    cdk.Validations.of(scope).acknowledge({ id: `AwsSolutions-${id}`, reason });
+
 export interface AppStackProps extends cdk.StackProps {
     /** Repository root: the Docker build context. */
     root: string;
@@ -57,6 +61,16 @@ export class AppStack extends cdk.Stack {
                 { name: 'public', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24 },
                 { name: 'database', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 24 },
             ],
+            flowLogs: {
+                all: {
+                    destination: ec2.FlowLogDestination.toCloudWatchLogs(
+                        new logs.LogGroup(this, 'FlowLogs', {
+                            retention: logs.RetentionDays.ONE_MONTH,
+                            removalPolicy: cdk.RemovalPolicy.DESTROY,
+                        }),
+                    ),
+                },
+            },
         });
 
         // Blue/green deployments replicate through logical replication. The construct ID carries
@@ -92,6 +106,17 @@ export class AppStack extends cdk.Stack {
             deletionProtection: true,
             removalPolicy: cdk.RemovalPolicy.SNAPSHOT,
         });
+        acknowledge(database, 'RDS3', 'Single-AZ keeps a small app cheap; backups and snapshots cover recovery.');
+        acknowledge(
+            database,
+            'RDS11',
+            'A non-default port adds no protection: only the app security group can reach it.',
+        );
+        acknowledge(
+            database,
+            'SMG4',
+            'Rotating the password would break DATABASE_URL, composed from it at deploy time. Rotation would also need a Secrets Manager VPC endpoint, since there is no NAT.',
+        );
 
         // The app reads one DATABASE_URL, so compose it from the generated credentials.
         // RDS enforces TLS; the scratch image doesn't carry the RDS CA, so encrypt without verifying.
@@ -102,8 +127,15 @@ export class AppStack extends cdk.Stack {
                 `postgres://laravel:${password}@${database.dbInstanceEndpointAddress}:${database.dbInstanceEndpointPort}/laravel?sslmode=require`,
             ),
         });
+        acknowledge(
+            databaseUrl,
+            'SMG4',
+            'Derived from the database password, which is not rotated (see the database).',
+        );
 
         const loadBalancer = new elbv2.ApplicationLoadBalancer(this, 'LoadBalancer', { vpc, internetFacing: true });
+        acknowledge(loadBalancer, 'EC23', 'The public entry point to the app.');
+        acknowledge(loadBalancer, 'ELB2', 'Access logs need an S3 bucket; the app logs requests itself.');
         const appUrl = https ? `https://${props.domainName}` : `http://${loadBalancer.loadBalancerDnsName}`;
 
         const taskDefinition = new ecs.FargateTaskDefinition(this, 'Task', {
@@ -173,6 +205,11 @@ export class AppStack extends cdk.Stack {
         }
 
         const cluster = new ecs.Cluster(this, 'Cluster', { vpc });
+        acknowledge(
+            cluster,
+            'ECS4',
+            'Container Insights is billed per metric; the default ECS metrics are enough for one task.',
+        );
         const service = new ecs.FargateService(this, 'Service', {
             cluster,
             taskDefinition,
@@ -192,6 +229,18 @@ export class AppStack extends cdk.Stack {
             runtimePlatform: taskDefinition.runtimePlatform,
         });
         addProcess(schedulerTask, 'scheduler', ['schedule:work']);
+        for (const task of [taskDefinition, schedulerTask]) {
+            acknowledge(
+                task,
+                'ECS2',
+                'The environment holds plain configuration; APP_KEY and DATABASE_URL come from Secrets Manager.',
+            );
+            acknowledge(
+                task,
+                'IAM5[Resource::*]',
+                'ecr:GetAuthorizationToken, for pulling the image, only accepts Resource "*".',
+            );
+        }
 
         const scheduler = new ecs.FargateService(this, 'Scheduler', {
             cluster,

@@ -23,12 +23,13 @@ setup: ## First-time app init (inside the dev container)
 dev: node_modules ## Run server, queue worker and Vite with reload
 	npm run dev
 
-check: install ## Everything CI checks: fmt, clippy, tests, types, frontend lint
+check: install ## Everything CI checks: fmt, clippy, tests, types, frontend lint, cdk-nag
 	cargo fmt --check
 	cargo clippy --all-targets --locked -- -D warnings
 	cargo test --locked
 	npm run types:check
 	npm run check
+	cd infra && npx cdk synth --quiet
 
 fmt: node_modules ## Auto-fix formatting (Rust + frontend)
 	cargo fmt
