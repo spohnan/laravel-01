@@ -2,11 +2,13 @@
 
 IMAGE      ?= laravel-app
 BUILD_ARGS := $(shell grep -E '^[A-Z_]+=' versions.env | sed 's/^/--build-arg /')
+# Target another stack, e.g. a rehearsal: make deploy STACK=Laravel01Rehearsal POSTGRES=17
+CDK_CONTEXT = $(if $(STACK),-c stackName=$(STACK)) $(if $(POSTGRES),-c postgresVersion=$(POSTGRES))
 
-.PHONY: help install clean setup dev check fmt image run diff deploy
+.PHONY: help install clean setup dev check fmt image run diff deploy db-upgrade
 
 help: ## List targets
-	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-7s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
 install: node_modules infra/node_modules ## Install Node deps for the app and infra/
 
@@ -39,14 +41,17 @@ run: ## Run the image, e.g. make run ARGS="migrate --force"
 	docker run --rm -it -p 8000:8000 --env-file .env.production $(IMAGE) $(ARGS)
 
 diff: infra/node_modules ## Show what deploy would change in AWS
-	cd infra && npx cdk diff
+	cd infra && npx cdk diff $(CDK_CONTEXT)
 
 deploy: infra/node_modules ## Build the image and deploy it to AWS (see README)
-	cd infra && npx cdk deploy
+	cd infra && npx cdk deploy $(CDK_CONTEXT)
 
 node_modules: package-lock.json
 	npm ci
 	@touch $@
+
+db-upgrade: infra/node_modules ## Major PostgreSQL upgrade via blue/green, e.g. make db-upgrade TO=19
+	STACK=$(STACK) infra/db-upgrade.sh upgrade $(TO)
 
 infra/node_modules: infra/package-lock.json
 	npm --prefix infra ci

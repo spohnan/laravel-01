@@ -16,6 +16,8 @@ export interface AppStackProps extends cdk.StackProps {
     /** Name of an existing Secrets Manager secret holding APP_KEY. */
     appKeySecret: string;
     postgresVersion: string;
+    /** Major version a blue/green upgrade will move to: creates its parameter group ahead of time. */
+    postgresUpgradeVersion?: string;
     cpu: number;
     memory: number;
     /** Serve HTTPS on this name; needs certificateArn. Without it the app runs on the ALB's HTTP address. */
@@ -24,17 +26,22 @@ export interface AppStackProps extends cdk.StackProps {
 }
 
 /**
- * One Fargate task runs every process from the same image:
+ * Two Fargate services run processes from the same image.
  *
+ * The app service runs one task:
  *   migrate    runs first and exits; the others wait for it to succeed
  *   web        serves HTTP behind the ALB
  *   worker     queue:work
- *   scheduler  schedule:work
+ * Deploys start the new task before stopping the old one, so web has no
+ * downtime. The service runs exactly one task, so a deploy never runs
+ * migrations concurrently (the framework takes no migration lock).
  *
- * The service runs exactly one task, so the scheduler never runs twice and
- * a deploy never runs migrations concurrently (the framework takes no
- * migration lock). Scale up with the cpu/memory context. To scale out, split
- * web onto its own autoscaled service and move migrations to a deploy step.
+ * The scheduler service runs schedule:work in its own task. A deploy stops the
+ * old scheduler before starting the new one, so scheduled tasks never run
+ * twice, and only after the app service (and its migrations) is stable.
+ *
+ * Scale up with the cpu/memory context. To scale out, make web autoscale and
+ * move migrations to a deploy step.
  */
 export class AppStack extends cdk.Stack {
     constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -52,10 +59,23 @@ export class AppStack extends cdk.Stack {
             ],
         });
 
+        // Blue/green deployments replicate through logical replication. The construct ID carries
+        // the major version so the group a blue/green upgrade created, and switched the instance
+        // to, is the one the stack adopts once POSTGRES_VERSION is raised to match.
+        const postgres = (major: string) =>
+            rds.DatabaseInstanceEngine.postgres({ version: rds.PostgresEngineVersion.of(major, major) });
+        const parameterGroup = (major: string) =>
+            new rds.ParameterGroup(this, `Postgres${major}Parameters`, {
+                engine: postgres(major),
+                parameters: { 'rds.logical_replication': '1' },
+            });
+
         const database = new rds.DatabaseInstance(this, 'Database', {
-            engine: rds.DatabaseInstanceEngine.postgres({
-                version: rds.PostgresEngineVersion.of(props.postgresVersion, props.postgresVersion),
-            }),
+            engine: postgres(props.postgresVersion),
+            parameterGroup: parameterGroup(props.postgresVersion),
+            // Normally a no-op: blue/green has already upgraded the instance when POSTGRES_VERSION
+            // is raised. Raising it without blue/green upgrades in place, with an outage.
+            allowMajorVersionUpgrade: true,
             instanceType: ec2.InstanceType.of(ec2.InstanceClass.T4G, ec2.InstanceSize.MICRO),
             vpc,
             vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
@@ -108,8 +128,13 @@ export class AppStack extends cdk.Stack {
 
         const appKey = secretsmanager.Secret.fromSecretNameV2(this, 'AppKey', props.appKeySecret);
 
-        const addProcess = (name: string, command?: string[], options: Partial<ecs.ContainerDefinitionOptions> = {}) =>
-            taskDefinition.addContainer(name, {
+        const addProcess = (
+            task: ecs.FargateTaskDefinition,
+            name: string,
+            command?: string[],
+            options: Partial<ecs.ContainerDefinitionOptions> = {},
+        ) =>
+            task.addContainer(name, {
                 image,
                 command,
                 logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: name }),
@@ -120,7 +145,8 @@ export class AppStack extends cdk.Stack {
                     LOG_CHANNEL: 'stderr',
                     LOG_LEVEL: 'info',
                     DB_CONNECTION: 'postgres',
-                    // 3 long-running processes × 5 stays well under a t4g.micro's ~80 connections.
+                    // 3 long-running processes × 5, doubled while a deploy overlaps tasks,
+                    // stays well under a t4g.micro's ~80 connections.
                     DB_MAX_CONNECTIONS: '5',
                     SESSION_DRIVER: 'database',
                     CACHE_STORE: 'database',
@@ -134,11 +160,10 @@ export class AppStack extends cdk.Stack {
                 ...options,
             });
 
-        const migrate = addProcess('migrate', ['migrate', '--force'], { essential: false });
+        const migrate = addProcess(taskDefinition, 'migrate', ['migrate', '--force'], { essential: false });
         const processes = [
-            addProcess('web', undefined, { portMappings: [{ containerPort: 8000 }] }),
-            addProcess('worker', ['queue:work', '--concurrency=4']),
-            addProcess('scheduler', ['schedule:work']),
+            addProcess(taskDefinition, 'web', undefined, { portMappings: [{ containerPort: 8000 }] }),
+            addProcess(taskDefinition, 'worker', ['queue:work', '--concurrency=4']),
         ];
         for (const container of processes) {
             container.addContainerDependencies({
@@ -160,6 +185,28 @@ export class AppStack extends cdk.Stack {
             vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
         });
         database.connections.allowDefaultPortFrom(service);
+
+        const schedulerTask = new ecs.FargateTaskDefinition(this, 'SchedulerTask', {
+            cpu: 256,
+            memoryLimitMiB: 512,
+            runtimePlatform: taskDefinition.runtimePlatform,
+        });
+        addProcess(schedulerTask, 'scheduler', ['schedule:work']);
+
+        const scheduler = new ecs.FargateService(this, 'Scheduler', {
+            cluster,
+            taskDefinition: schedulerTask,
+            desiredCount: 1,
+            // Stop the old scheduler before starting the new one: never two at once.
+            minHealthyPercent: 0,
+            maxHealthyPercent: 100,
+            circuitBreaker: { rollback: true },
+            assignPublicIp: true,
+            vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+        });
+        // Roll the scheduler only once the app service, and so its migrations, is stable.
+        scheduler.node.addDependency(service);
+        database.connections.allowDefaultPortFrom(scheduler);
 
         const listener = https
             ? loadBalancer.addListener('Https', {
@@ -186,5 +233,11 @@ export class AppStack extends cdk.Stack {
             description: https ? `Point ${props.domainName} at this (CNAME or Route 53 alias)` : 'The app address',
         });
         new cdk.CfnOutput(this, 'LogGroup', { value: logGroup.logGroupName });
+        new cdk.CfnOutput(this, 'DatabaseArn', { value: database.instanceArn });
+        if (props.postgresUpgradeVersion) {
+            new cdk.CfnOutput(this, 'UpgradeParameterGroup', {
+                value: parameterGroup(props.postgresUpgradeVersion).bindToInstance({}).parameterGroupName!,
+            });
+        }
     }
 }

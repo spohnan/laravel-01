@@ -68,16 +68,19 @@ The image has no shell. It serves a health check at `GET /up`; probe it from the
 
 [infra/](infra/) is an AWS CDK app that runs the production image on ECS Fargate (arm64) behind an Application Load Balancer, with RDS PostgreSQL. `make deploy` builds the image from this checkout, pushes it, and rolls it out.
 
-One task runs every process from the same image. `migrate` runs first; the others start only if it succeeds:
+Two ECS services run processes from the same image. The app service runs one task; `migrate` runs first and the others start only if it succeeds:
 
 | Container | Command |
 | --- | --- |
 | `migrate` | `migrate --force`, then exits |
 | `web` | serves HTTP on port 8000, health-checked at `/up` |
 | `worker` | `queue:work --concurrency=4` |
-| `scheduler` | `schedule:work` |
 
-The service runs exactly one task, so the scheduler never runs twice and migrations never run concurrently. A deploy starts the new task, and with it the migrations, before stopping the old one, so keep migrations compatible with the previous release. Scale up by raising `cpu`/`memory` in [infra/cdk.json](infra/cdk.json). To scale out, split `web` onto its own autoscaled service and move migrations to a deploy step.
+The scheduler service runs `schedule:work` in its own small task.
+
+A deploy starts the new app task, and with it the migrations, before stopping the old one, so `web` has no downtime and migrations never run concurrently. Keep migrations compatible with the previous release: old and new code share the database while the tasks overlap, and a failed deploy rolls back the code but not the migrations. Once the app service is stable, the scheduler is stopped and then restarted on the new version, so scheduled tasks never run twice. Any task due in that gap of about a minute is skipped.
+
+Scale up by raising `cpu`/`memory` in [infra/cdk.json](infra/cdk.json). To scale out, make `web` autoscale and move migrations to a deploy step.
 
 Sessions, cache and queue use the database. There's no NAT gateway: tasks sit in public subnets with public IPs but accept traffic only from the load balancer, and the database is in isolated subnets.
 
@@ -117,6 +120,35 @@ and point the domain at the `LoadBalancerDns` output. Put both values in `infra/
 RDS runs the same PostgreSQL major version as dev and CI, `POSTGRES_VERSION` in `versions.env`. Check that RDS offers a version before raising it.
 
 The database has deletion protection and snapshots on delete. To tear everything down, disable deletion protection on the instance first, then run `cd infra && npx cdk destroy`.
+
+### Upgrading PostgreSQL
+
+Major upgrades go through RDS blue/green deployments: RDS builds an upgraded copy (green), keeps it in sync through logical replication, then switches the endpoint over. Connections fail for about a minute, instead of the database being offline for the whole upgrade. CloudFormation can't run blue/green, so [infra/db-upgrade.sh](infra/db-upgrade.sh) drives it, deploying the stack between steps:
+
+```bash
+make db-upgrade TO=19
+```
+
+It upgrades in as many hops as RDS needs to reach the target, each to the newest version RDS offers on the way. It stops to ask before each step that interrupts the database or deletes anything:
+
+- **Reboot (first upgrade only):** logical replication takes effect after a reboot, with a minute or two of downtime.
+- **Switchover:** once green is in sync. Waiting here is fine: answer no, and run the same command later to continue. **Don't deploy until the upgrade finishes**, because logical replication doesn't copy schema changes, so a migration would only reach the old database. To back out before switchover, run `infra/db-upgrade.sh abort`.
+- **Delete the old instance:** after switchover. A final snapshot is kept.
+
+At the end it sets `POSTGRES_VERSION` in `versions.env`. Commit that, and rebuild the dev container, so dev and CI run the same version. `infra/db-upgrade.sh status` shows where a blue/green deployment is.
+
+Every table needs a primary key, since logical replication can't copy updates or deletes on tables without one. Raising `POSTGRES_VERSION` without `make db-upgrade` upgrades in place instead, with the database offline for the whole upgrade.
+
+#### Rehearsing on a separate stack
+
+`STACK` deploys a separate copy of everything, and `POSTGRES` sets its PostgreSQL major version. To rehearse an upgrade before running it on real data:
+
+```bash
+make deploy STACK=Laravel01Rehearsal POSTGRES=17
+make db-upgrade STACK=Laravel01Rehearsal TO=18
+```
+
+A stack other than the one in [infra/cdk.json](infra/cdk.json) leaves `versions.env` alone, so keep passing `POSTGRES` when deploying it. Without `POSTGRES`, the deploy would upgrade the database in place to the version in `versions.env`. To remove it, disable deletion protection on its database, then run `cd infra && npx cdk destroy -c stackName=Laravel01Rehearsal`.
 
 ## CI
 
