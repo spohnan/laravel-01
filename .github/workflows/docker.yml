@@ -18,7 +18,7 @@ jobs:
       postgres: ${{ steps.v.outputs.POSTGRES_VERSION }}
       build-args: ${{ steps.v.outputs.build_args }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: versions.env
           sparse-checkout-cone-mode: false
@@ -48,13 +48,13 @@ jobs:
       DB_CONNECTION: postgres
       DATABASE_URL: postgres://postgres@127.0.0.1/laravel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ needs.versions.outputs.rust }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ needs.versions.outputs.node }}
           cache: npm
@@ -68,12 +68,12 @@ jobs:
     needs: [versions, test]
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # Deploys build their own image via CDK and push it to ECR: this only proves the image builds and runs.
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/arm64
