@@ -94,9 +94,10 @@ export class AppStack extends cdk.Stack {
             vpc,
             vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
             databaseName: 'laravel',
-            // Alphanumeric only, so the password can sit in DATABASE_URL unescaped.
+            // Only URL-unreserved punctuation (- . _ ~), so the password can sit in DATABASE_URL
+            // unescaped. Secrets Manager requires at least one punctuation character to remain.
             credentials: rds.Credentials.fromGeneratedSecret('laravel', {
-                excludeCharacters: ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
+                excludeCharacters: ' !"#$%&\'()*+,/:;<=>?@[\\]^`{|}',
             }),
             storageEncrypted: true,
             storageType: rds.StorageType.GP3,
