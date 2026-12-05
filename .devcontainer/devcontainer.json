@@ -4,6 +4,7 @@
   "service": "app",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "shutdownAction": "stopCompose",
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.aws\"",
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false },
     "ghcr.io/anthropics/devcontainer-features/claude-code:1": {},
